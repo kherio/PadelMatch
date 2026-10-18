@@ -162,6 +162,8 @@ private fun AppNavHost(
 
         composable("players") {
             PlayersScreen(
+                format = pendingFormat,
+                courts = pendingCourts,
                 rosterRepository = rosterRepository,
                 onBack = { navController.popBackStack() },
                 onStart = { players: List<Player> ->

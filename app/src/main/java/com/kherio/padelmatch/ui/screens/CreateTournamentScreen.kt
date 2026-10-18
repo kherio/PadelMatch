@@ -129,7 +129,8 @@ fun CreateTournamentScreen(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Hasta ${courts * 4} jugadores jugando a la vez",
+                    if (format == TournamentFormat.MEXICANO) "Hasta ${courts * 4} jugadores a la vez"
+                    else "Hasta ${courts * 4} jugadores a la vez en ${courts * 4 - 1} rondas (con ${courts * 4} jugadores)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

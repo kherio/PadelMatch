@@ -23,12 +23,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kherio.padelmatch.data.Player
 import com.kherio.padelmatch.data.PlayerRosterRepository
+import com.kherio.padelmatch.data.TournamentFormat
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayersScreen(
     onBack: () -> Unit,
     onStart: (List<Player>) -> Unit,
+    format: TournamentFormat = TournamentFormat.AMERICANO,
+    courts: Int = 2,
     rosterRepository: PlayerRosterRepository
 ) {
     var players by remember { mutableStateOf<List<Player>>(emptyList()) }
@@ -93,7 +96,13 @@ fun PlayersScreen(
             Spacer(Modifier.height(10.dp))
             val ready = players.size >= 4
             Text(
-                if (ready) "¡Listo! Puedes generar la primera ronda cuando quieras."
+                if (ready) {
+                    val n = players.size
+                    val rounds = if (n % 2 == 0) n - 1 else n
+                    val base = "¡Listo! Hasta ${minOf(courts, n / 4) * 4} jugadores a la vez"
+                    if (format == TournamentFormat.MEXICANO) "$base."
+                    else "$base · $rounds rondas con $n jugadores."
+                }
                 else "Añade al menos 4 jugadores (idealmente múltiplos de 4).",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (ready) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
