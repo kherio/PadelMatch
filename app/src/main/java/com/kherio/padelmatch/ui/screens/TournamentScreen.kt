@@ -202,7 +202,9 @@ fun TournamentScreen(
                                     label = "roundNumber"
                                 ) { number ->
                                     Text(
-                                        "Ronda $number",
+                                        PairingEngine.plannedRounds(t)
+                                            ?.let { total -> "Ronda $number de $total" }
+                                            ?: "Ronda $number",
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
@@ -266,7 +268,7 @@ fun TournamentScreen(
                                     Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "¡Todos han jugado con todos y contra todos! Ya puedes finalizar el torneo.",
+                                        "¡Torneo completo! Se han jugado todas las rondas sin repetir ninguna pareja. Ya puedes finalizar el torneo.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )

@@ -42,7 +42,29 @@ object PairingEngine {
         val strength: Int
     )
 
+    /**
+     * Siguiente ronda del torneo.
+     *
+     * AMERICANO y AMERICANO_COMPETITIVO usan un calendario "todos con todos"
+     * (ver [RoundSchedule]) que garantiza que ninguna pareja se repite y
+     * fija la duración del torneo. El motor de búsqueda de más abajo
+     * ([nextRoundLegacy]) se usa para MEXICANO y para torneos ya empezados
+     * con versiones anteriores de la app, cuyo historial no encaja con el
+     * calendario.
+     */
     fun nextRound(tournament: Tournament): TournamentRound {
+        RoundSchedule.of(tournament)?.nextRound()?.let { return it }
+        return nextRoundLegacy(tournament)
+    }
+
+    /**
+     * Número total de rondas del torneo (n-1 con n par, n con n impar), o null
+     * si no está fijado de antemano (Mexicano, o torneo empezado con una
+     * versión anterior de la app).
+     */
+    fun plannedRounds(tournament: Tournament): Int? = RoundSchedule.of(tournament)?.totalRounds
+
+    private fun nextRoundLegacy(tournament: Tournament): TournamentRound {
         val roundNumber = tournament.rounds.size + 1
         val maxPlayersInPlay = tournament.courts * 4
 
@@ -262,21 +284,22 @@ object PairingEngine {
 
     /**
      * Solo para AMERICANO / AMERICANO_COMPETITIVO: indica si, una vez jugada
-     * la ronda indicada, ya se habrán agotado todas las combinaciones de
-     * pareja posibles entre los jugadores del torneo (cada jugador ha sido
-     * compañero de todos los demás al menos una vez). Con N jugadores hay
-     * N*(N-1)/2 parejas distintas posibles; en un torneo de 4 jugadores y
-     * 1 pista son exactamente 3 rondas (AB/CD, AC/BD, AD/BC), no más.
+     * la ronda indicada, el torneo ya está completo.
      *
-     * Es una condición necesaria y, en la práctica (grupos de 4 sin huecos),
-     * también suficiente para que todos hayan sido además RIVALES de todos:
-     * en un grupo de 4, quien no es tu pareja en una ronda es forzosamente
-     * tu rival esa misma ronda.
+     * Con el calendario "todos con todos" (ver [RoundSchedule]) está completo
+     * cuando se han jugado las [plannedRounds] rondas: n-1 con n par (todos
+     * han sido pareja de todos exactamente una vez si nadie descansa) y n con
+     * n impar.
+     *
+     * Para torneos empezados con versiones anteriores (historial que no encaja
+     * con el calendario) se mantiene la regla antigua: ya se han formado las
+     * N*(N-1)/2 parejas posibles entre los jugadores.
      */
     fun isRoundRobinComplete(tournament: Tournament, round: TournamentRound): Boolean {
         if (tournament.format == TournamentFormat.MEXICANO) return false
         val n = tournament.players.size
         if (n < 4) return false
+        RoundSchedule.of(tournament, round)?.let { return it.used.size >= it.totalRounds }
         val totalPossiblePairs = n * (n - 1) / 2
         val projectedHistory = playedPairs(tournament) + round.matches.flatMap {
             listOf(
