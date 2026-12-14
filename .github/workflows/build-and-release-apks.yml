@@ -50,11 +50,11 @@ jobs:
         shell: bash
         run: |
           # Cada release sube el número menor: 1.1 -> 1.2 -> 1.3 ...
-          # Para pasar a 2.0 basta con cambiar MAJOR a 2.
-          MAJOR=1
+          # Para pasar a otra versión mayor basta con cambiar MAJOR (la primera será X.0).
+          MAJOR=2
           LAST=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' \
             | sed -n "s/^v\{0,1\}${MAJOR}\.\([0-9]\{1,\}\)$/\1/p" | sort -n | tail -n 1)
-          MINOR=$(( ${LAST:-0} + 1 ))
+          MINOR=$(( ${LAST:--1} + 1 ))
           echo "version_name=${MAJOR}.${MINOR}" >> "$GITHUB_OUTPUT"
           echo "version_code=$(( MAJOR * 1000 + MINOR ))" >> "$GITHUB_OUTPUT"
 
