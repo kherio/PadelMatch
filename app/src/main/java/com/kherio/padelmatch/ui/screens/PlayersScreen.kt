@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kherio.padelmatch.data.Player
+import com.kherio.padelmatch.data.PairingEngine
 import com.kherio.padelmatch.data.PlayerRosterRepository
 import com.kherio.padelmatch.data.TournamentFormat
 
@@ -32,6 +33,8 @@ fun PlayersScreen(
     onStart: (List<Player>) -> Unit,
     format: TournamentFormat = TournamentFormat.AMERICANO,
     courts: Int = 2,
+    durationMinutes: Int = 0,
+    pointsTarget: Int = 21,
     rosterRepository: PlayerRosterRepository
 ) {
     var players by remember { mutableStateOf<List<Player>>(emptyList()) }
@@ -98,9 +101,15 @@ fun PlayersScreen(
             Text(
                 if (ready) {
                     val n = players.size
-                    val rounds = if (n % 2 == 0) n - 1 else n
+                    val full = if (n % 2 == 0) n - 1 else n
+                    val byTime = if (durationMinutes > 0) PairingEngine.roundsForDuration(durationMinutes, pointsTarget) else null
+                    val rounds = when {
+                        format == TournamentFormat.MEXICANO -> byTime
+                        byTime != null -> minOf(full, byTime)
+                        else -> full
+                    }
                     val base = "¡Listo! Hasta ${minOf(courts, n / 4) * 4} jugadores a la vez"
-                    if (format == TournamentFormat.MEXICANO) "$base."
+                    if (rounds == null) "$base."
                     else "$base · $rounds rondas con $n jugadores."
                 }
                 else "Añade al menos 4 jugadores (idealmente múltiplos de 4).",

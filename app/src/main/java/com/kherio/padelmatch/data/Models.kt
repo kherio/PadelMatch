@@ -44,6 +44,7 @@ data class Tournament(
     val format: TournamentFormat,
     val courts: Int,
     val pointsTarget: Int = 21,
+    val durationMinutes: Int = 0, // 0 = sin límite de tiempo
     var players: List<Player>,
     var rounds: List<TournamentRound> = emptyList(),
     var pastPairHistory: Set<String> = emptySet(), // "id1|id2" pairs already used together

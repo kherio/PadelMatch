@@ -111,6 +111,7 @@ private fun AppNavHost(
     var pendingFormat by remember { mutableStateOf(TournamentFormat.AMERICANO) }
     var pendingCourts by remember { mutableStateOf(2) }
     var pendingPointsTarget by remember { mutableStateOf(21) }
+    var pendingDuration by remember { mutableStateOf(0) }
 
     // Las pantallas tienen fondo transparente (se ve la textura): sin transiciones
     // entre pantallas para que no se solapen dos pantallas a la vez.
@@ -150,11 +151,12 @@ private fun AppNavHost(
         composable("create") {
             CreateTournamentScreen(
                 onBack = { navController.popBackStack() },
-                onNext = { name, format, courts, pointsTarget ->
+                onNext = { name, format, courts, pointsTarget, durationMinutes ->
                     pendingName = name
                     pendingFormat = format
                     pendingCourts = courts
                     pendingPointsTarget = pointsTarget
+                    pendingDuration = durationMinutes
                     navController.navigate("players")
                 }
             )
@@ -164,6 +166,8 @@ private fun AppNavHost(
             PlayersScreen(
                 format = pendingFormat,
                 courts = pendingCourts,
+                durationMinutes = pendingDuration,
+                pointsTarget = pendingPointsTarget,
                 rosterRepository = rosterRepository,
                 onBack = { navController.popBackStack() },
                 onStart = { players: List<Player> ->
@@ -172,6 +176,7 @@ private fun AppNavHost(
                         format = pendingFormat,
                         courts = pendingCourts,
                         pointsTarget = pendingPointsTarget,
+                        durationMinutes = pendingDuration,
                         players = players
                     )
                     scope.launch {

@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.NavigateBefore
 import androidx.compose.material.icons.filled.NavigateNext
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
@@ -43,7 +44,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kherio.padelmatch.data.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,17 +59,23 @@ fun TournamentScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var tournament by remember { mutableStateOf<Tournament?>(null) }
-    var tab by remember { mutableStateOf(0) } // 0 = ronda actual, 1 = clasificación
+    var tab by remember { mutableStateOf(0) } // 0 = ronda, 1 = todas las rondas, 2 = clasificación
+    var selectedRound by remember { mutableStateOf<Int?>(null) } // null = seguir la ronda actual
     var showFinishDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(tournamentId) {
-        tournament = repository.getById(tournamentId)
-        if (tournament?.rounds?.isEmpty() == true) {
-            generateFirstRound(tournament!!)?.let {
-                tournament = it
-                repository.save(it)
+        val loaded = repository.getById(tournamentId)
+        if (loaded == null) return@LaunchedEffect
+        var updated = loaded
+        if (updated.rounds.isEmpty()) generateFirstRound(updated)?.let { updated = it }
+        if (!updated.isFinished) {
+            val base = updated
+            updated = withContext(Dispatchers.Default) {
+                PairingEngine.recomputeTotals(PairingEngine.generateAllRounds(base))
             }
         }
+        if (updated != loaded) repository.save(updated)
+        tournament = updated
     }
 
     val t = tournament ?: return
@@ -76,39 +85,33 @@ fun TournamentScreen(
         scope.launch { repository.save(updated) }
     }
 
+    val rounds = t.rounds
+    val currentIdx = rounds.indexOfFirst { r -> !r.matches.all { it.isFinished } }
+        .let { if (it == -1) rounds.lastIndex else it }
+    val shownIdx = (selectedRound ?: currentIdx).coerceIn(0, maxOf(0, rounds.lastIndex))
+
     fun updateScore(match: MatchResult, s1: Int?, s2: Int?) {
-        val currentRound = t.rounds.last()
-        val updatedMatches = currentRound.matches.map {
-            if (it.id == match.id) it.copy(score1 = s1, score2 = s2) else it
+        // Al empezar a puntuar se deja de seguir la ronda actual para que la pantalla no salte sola.
+        if (selectedRound == null) selectedRound = shownIdx
+        val updatedRounds = t.rounds.map { round ->
+            if (round.matches.none { it.id == match.id }) round
+            else round.copy(matches = round.matches.map {
+                if (it.id == match.id) it.copy(score1 = s1, score2 = s2) else it
+            })
         }
-        val updatedRounds = t.rounds.dropLast(1) + currentRound.copy(matches = updatedMatches)
-        persist(t.copy(rounds = updatedRounds))
+        persist(PairingEngine.recomputeTotals(t.copy(rounds = updatedRounds)))
     }
 
-    fun finishRoundAndGenerateNext() {
-        var updated = t
-        val currentRound = updated.rounds.last()
-        currentRound.matches.filter { it.isFinished }.forEach { m ->
-            updated = PairingEngine.applyResult(updated, m)
-        }
-        val next = PairingEngine.nextRound(updated)
-        updated = updated.copy(rounds = updated.rounds.dropLast(1) + currentRound + next)
-        persist(updated)
+    /** Genera la ronda siguiente con la clasificación actual (también si la actual no ha terminado). */
+    fun generateNextRound() {
+        val next = PairingEngine.nextRound(t)
+        persist(t.copy(rounds = t.rounds + next))
+        selectedRound = t.rounds.size
     }
 
-    /** Aplica los resultados pendientes de la ronda actual (por si aún no se
-     * ha pasado por "Siguiente ronda") antes de cerrar el torneo, para que
-     * ningún resultado puntuado se quede fuera de la clasificación final.
-     * Espera a que el guardado termine antes de navegar al podio, para que
-     * no se lea el dato antiguo por una carrera con el guardado asíncrono. */
+    /** Los resultados ya se aplican a la clasificación según se introducen. */
     fun applyPendingResultsAndFinish() {
-        var updated = t
-        val lastRound = t.rounds.lastOrNull()
-        if (lastRound != null) {
-            lastRound.matches.filter { it.isFinished }.forEach { m ->
-                updated = PairingEngine.applyResult(updated, m)
-            }
-        }
+        val updated = PairingEngine.recomputeTotals(t)
         scope.launch {
             if (updated != t) {
                 tournament = updated
@@ -122,7 +125,7 @@ fun TournamentScreen(
         val ranking = t.players.sortedByDescending { it.totalPoints }
             .mapIndexed { i, p -> "${i + 1}. ${p.name} — ${p.totalPoints} pts" }
             .joinToString("\n")
-        val text = "🎾 ${t.name}\nRonda ${t.rounds.size}\n\nClasificación:\n$ranking"
+        val text = "🎾 ${t.name}\nRonda ${rounds.getOrNull(currentIdx)?.number ?: rounds.size}\n\nClasificación:\n$ranking"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
@@ -175,12 +178,12 @@ fun TournamentScreen(
             SegmentedTabs(
                 selected = tab,
                 onSelect = { tab = it },
-                labels = listOf("Ronda actual", "Clasificación")
+                labels = listOf("Ronda", "Todas", "Clasificación")
             )
 
             if (tab == 0) {
-                val currentRound = t.rounds.lastOrNull()
-                val roundRobinDone = currentRound?.let { PairingEngine.isRoundRobinComplete(t, it) } ?: false
+                val currentRound = rounds.getOrNull(shownIdx)
+                val roundRobinDone = PairingEngine.isComplete(t)
                 if (currentRound == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
@@ -192,7 +195,12 @@ fun TournamentScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                IconButton(
+                                    onClick = { selectedRound = shownIdx - 1 },
+                                    enabled = shownIdx > 0,
+                                    modifier = Modifier.size(36.dp)
+                                ) { Icon(Icons.Default.NavigateBefore, contentDescription = "Ronda anterior") }
                                 AnimatedContent(
                                     targetState = currentRound.number,
                                     transitionSpec = {
@@ -209,6 +217,12 @@ fun TournamentScreen(
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
                                 }
+                                IconButton(
+                                    onClick = { selectedRound = shownIdx + 1 },
+                                    enabled = shownIdx < rounds.lastIndex,
+                                    modifier = Modifier.size(36.dp)
+                                ) { Icon(Icons.Default.NavigateNext, contentDescription = "Ronda siguiente") }
+                                Spacer(Modifier.weight(1f))
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = MaterialTheme.colorScheme.primaryContainer
@@ -221,6 +235,16 @@ fun TournamentScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
+                            }
+                        }
+                        if (shownIdx != currentIdx) {
+                            item {
+                                Text(
+                                    if (shownIdx > currentIdx) "Ronda adelantada · la ronda en juego es la ${rounds[currentIdx].number}"
+                                    else "Ronda anterior ya terminada",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                         itemsIndexed(currentRound.matches, key = { _, m -> m.id }) { index, match ->
@@ -268,7 +292,9 @@ fun TournamentScreen(
                                     Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        "¡Torneo completo! Se han jugado todas las rondas sin repetir ninguna pareja. Ya puedes finalizar el torneo.",
+                                        if (t.durationMinutes > 0 && PairingEngine.roundsForDuration(t.durationMinutes, t.pointsTarget) <= rounds.size)
+                                            "¡Tiempo cumplido! Se han jugado las rondas que caben en ${t.durationMinutes} min. Ya puedes finalizar el torneo."
+                                        else "¡Torneo completo! Se han jugado todas las rondas sin repetir ninguna pareja. Ya puedes finalizar el torneo.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
@@ -308,9 +334,31 @@ fun TournamentScreen(
                                 Text("Finalizar torneo", fontWeight = FontWeight.SemiBold)
                             }
                         } else {
+                            val isLastShown = shownIdx >= rounds.lastIndex
+                            val allGenerated = PairingEngine.allRoundsGenerated(t)
+                            val shownFinished = currentRound.matches.all { it.isFinished }
+                            val label: String
+                            val enabled: Boolean
+                            val action: () -> Unit
+                            when {
+                                !isLastShown -> {
+                                    label = "Siguiente ronda"; enabled = true
+                                    action = { selectedRound = shownIdx + 1 }
+                                }
+                                allGenerated -> {
+                                    label = "Ir a la ronda ${rounds[currentIdx].number}"
+                                    enabled = currentIdx != shownIdx
+                                    action = { selectedRound = currentIdx }
+                                }
+                                else -> {
+                                    label = if (shownFinished) "Siguiente ronda" else "Adelantar ronda"
+                                    enabled = true
+                                    action = { generateNextRound() }
+                                }
+                            }
                             Button(
-                                onClick = { finishRoundAndGenerateNext() },
-                                enabled = currentRound.matches.all { it.isFinished },
+                                onClick = action,
+                                enabled = enabled,
                                 shape = RoundedCornerShape(50),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
@@ -318,11 +366,27 @@ fun TournamentScreen(
                                 ),
                                 modifier = Modifier.weight(1f).height(50.dp)
                             ) {
-                                Text("Siguiente ronda", fontWeight = FontWeight.SemiBold)
+                                Text(label, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.width(4.dp))
                                 Icon(Icons.Default.NavigateNext, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                         }
+                    }
+                }
+            } else if (tab == 1) {
+                LazyColumn(
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(rounds, key = { _, r -> r.number }) { index, round ->
+                        RoundOverviewCard(
+                            round = round,
+                            players = t.players,
+                            total = PairingEngine.plannedRounds(t),
+                            isCurrent = index == currentIdx,
+                            onClick = { selectedRound = index; tab = 0 }
+                        )
                     }
                 }
             } else {
@@ -341,6 +405,63 @@ fun TournamentScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoundOverviewCard(
+    round: TournamentRound,
+    players: List<Player>,
+    total: Int?,
+    isCurrent: Boolean,
+    onClick: () -> Unit
+) {
+    fun nameOf(id: String) = players.find { it.id == id }?.name ?: "?"
+    val done = round.matches.isNotEmpty() && round.matches.all { it.isFinished }
+    val started = round.matches.any { it.isFinished }
+    val status = when {
+        done -> "Terminada"
+        isCurrent -> "En juego"
+        started -> "Empezada"
+        else -> "Pendiente"
+    }
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (total != null) "Ronda ${round.number} de $total" else "Ronda ${round.number}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(status, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            round.matches.forEach { m ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "P${m.court}  ${nameOf(m.team1.player1Id)} y ${nameOf(m.team1.player2Id)}  vs  ${nameOf(m.team2.player1Id)} y ${nameOf(m.team2.player2Id)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (m.isFinished) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("${m.score1}–${m.score2}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (round.sittingOutPlayerIds.isNotEmpty()) {
+                Text(
+                    "Descansan: " + round.sittingOutPlayerIds.joinToString(", ") { nameOf(it) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

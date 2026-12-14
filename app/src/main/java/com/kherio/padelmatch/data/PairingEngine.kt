@@ -62,7 +62,71 @@ object PairingEngine {
      * si no está fijado de antemano (Mexicano, o torneo empezado con una
      * versión anterior de la app).
      */
-    fun plannedRounds(tournament: Tournament): Int? = RoundSchedule.of(tournament)?.totalRounds
+    fun plannedRounds(tournament: Tournament): Int? {
+        val schedule = RoundSchedule.of(tournament)?.totalRounds
+        val limit = timeRoundLimit(tournament)
+        return when {
+            schedule != null && limit != null -> minOf(schedule, limit)
+            else -> schedule ?: limit
+        }
+    }
+
+    /** Minutos estimados por ronda (partido + cambio de pista) según los puntos de juego. */
+    fun minutesPerRound(pointsTarget: Int): Int = maxOf(5, Math.round(pointsTarget * 0.7f))
+
+    /** Rondas que caben en la duración elegida. */
+    fun roundsForDuration(durationMinutes: Int, pointsTarget: Int): Int =
+        maxOf(1, durationMinutes / minutesPerRound(pointsTarget))
+
+    private fun timeRoundLimit(tournament: Tournament): Int? =
+        if (tournament.durationMinutes > 0) roundsForDuration(tournament.durationMinutes, tournament.pointsTarget) else null
+
+    /** ¿Ya existen todas las rondas previstas? (entonces no se pueden generar más). */
+    fun allRoundsGenerated(tournament: Tournament): Boolean =
+        plannedRounds(tournament)?.let { tournament.rounds.size >= it } ?: false
+
+    /**
+     * Americano (sin clasificación): las parejas y los cruces de todas las rondas no dependen
+     * de los resultados, así que se generan todas de golpe y se pueden ver y jugar en cualquier
+     * orden. En el resto de formatos (o torneos antiguos) no hace nada.
+     */
+    fun generateAllRounds(tournament: Tournament): Tournament {
+        if (tournament.format != TournamentFormat.AMERICANO) return tournament
+        var current = tournament
+        while (!allRoundsGenerated(current)) {
+            val next = RoundSchedule.of(current)?.nextRound() ?: break
+            current = current.copy(rounds = current.rounds + next)
+        }
+        return current
+    }
+
+    /**
+     * Recalcula puntos, partidos jugados y parejas usadas a partir de TODOS los partidos con
+     * marcador. Así se pueden puntuar rondas en cualquier orden y corregir resultados antiguos.
+     */
+    fun recomputeTotals(tournament: Tournament): Tournament {
+        val points = HashMap<String, Int>()
+        val games = HashMap<String, Int>()
+        val pairs = HashSet<String>()
+        for (round in tournament.rounds) for (m in round.matches) {
+            val s1 = m.score1 ?: continue
+            val s2 = m.score2 ?: continue
+            for (id in listOf(m.team1.player1Id, m.team1.player2Id)) { points[id] = (points[id] ?: 0) + s1; games[id] = (games[id] ?: 0) + 1 }
+            for (id in listOf(m.team2.player1Id, m.team2.player2Id)) { points[id] = (points[id] ?: 0) + s2; games[id] = (games[id] ?: 0) + 1 }
+            pairs.add(pairKey(m.team1.player1Id, m.team1.player2Id))
+            pairs.add(pairKey(m.team2.player1Id, m.team2.player2Id))
+        }
+        return tournament.copy(
+            players = tournament.players.map { it.copy(totalPoints = points[it.id] ?: 0, gamesPlayed = games[it.id] ?: 0) },
+            pastPairHistory = pairs
+        )
+    }
+
+    /** Torneo completo: se han generado todas las rondas y todos los partidos tienen marcador. */
+    fun isComplete(tournament: Tournament): Boolean {
+        val last = tournament.rounds.lastOrNull() ?: return false
+        return isRoundRobinComplete(tournament, last) && tournament.rounds.all { r -> r.matches.all { it.isFinished } }
+    }
 
     private fun nextRoundLegacy(tournament: Tournament): TournamentRound {
         val roundNumber = tournament.rounds.size + 1
@@ -296,9 +360,10 @@ object PairingEngine {
      * N*(N-1)/2 parejas posibles entre los jugadores.
      */
     fun isRoundRobinComplete(tournament: Tournament, round: TournamentRound): Boolean {
-        if (tournament.format == TournamentFormat.MEXICANO) return false
         val n = tournament.players.size
         if (n < 4) return false
+        timeRoundLimit(tournament)?.let { if (round.number >= it) return true }
+        if (tournament.format == TournamentFormat.MEXICANO) return false
         RoundSchedule.of(tournament, round)?.let { return it.used.size >= it.totalRounds }
         val totalPossiblePairs = n * (n - 1) / 2
         val projectedHistory = playedPairs(tournament) + round.matches.flatMap {

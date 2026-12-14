@@ -21,20 +21,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kherio.padelmatch.data.PairingEngine
 import com.kherio.padelmatch.data.TournamentFormat
 
 private val POINT_OPTIONS = listOf(14, 21, 24, 31)
+private val DURATION_OPTIONS = listOf(0 to "Libre", 60 to "1 h", 90 to "1 h 30", 120 to "2 h")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateTournamentScreen(
     onBack: () -> Unit,
-    onNext: (name: String, format: TournamentFormat, courts: Int, pointsTarget: Int) -> Unit
+    onNext: (name: String, format: TournamentFormat, courts: Int, pointsTarget: Int, durationMinutes: Int) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var format by remember { mutableStateOf(TournamentFormat.AMERICANO) }
     var courts by remember { mutableStateOf(2) }
     var pointsTarget by remember { mutableStateOf(21) }
+    var durationMinutes by remember { mutableStateOf(0) }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -95,7 +98,7 @@ fun CreateTournamentScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     POINT_OPTIONS.forEach { points ->
                         PointsChip(
-                            points = points,
+                            label = "$points",
                             selected = pointsTarget == points,
                             modifier = Modifier.weight(1f),
                             onClick = { pointsTarget = points }
@@ -136,10 +139,35 @@ fun CreateTournamentScreen(
                 )
             }
 
+            Column {
+                Text("Duración del torneo", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DURATION_OPTIONS.forEach { (minutes, label) ->
+                        PointsChip(
+                            label = label,
+                            selected = durationMinutes == minutes,
+                            modifier = Modifier.weight(1f),
+                            onClick = { durationMinutes = minutes }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (durationMinutes == 0) "Sin límite: el torneo termina al completar todas las rondas"
+                    else {
+                        val per = PairingEngine.minutesPerRound(pointsTarget)
+                        "${PairingEngine.roundsForDuration(durationMinutes, pointsTarget)} rondas como máximo (~$per min por ronda a $pointsTarget puntos)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Spacer(Modifier.weight(1f))
 
             Button(
-                onClick = { onNext(name.ifBlank { "Torneo de pádel" }, format, courts, pointsTarget) },
+                onClick = { onNext(name.ifBlank { "Torneo de pádel" }, format, courts, pointsTarget, durationMinutes) },
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -156,7 +184,7 @@ fun CreateTournamentScreen(
 }
 
 @Composable
-private fun PointsChip(points: Int, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PointsChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
         label = "pointsChipBg"
@@ -180,7 +208,7 @@ private fun PointsChip(points: Int, selected: Boolean, modifier: Modifier = Modi
             .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text("$points", fontWeight = FontWeight.Bold, color = contentColor, style = MaterialTheme.typography.titleMedium)
+        Text(label, fontWeight = FontWeight.Bold, color = contentColor, style = MaterialTheme.typography.titleMedium)
     }
 }
 
