@@ -66,7 +66,7 @@ fun TournamentScreen(
     LaunchedEffect(tournamentId) {
         val loaded = repository.getById(tournamentId)
         if (loaded == null) return@LaunchedEffect
-        var updated = loaded
+        var updated: Tournament = loaded
         if (updated.rounds.isEmpty()) generateFirstRound(updated)?.let { updated = it }
         if (!updated.isFinished) {
             val base = updated
