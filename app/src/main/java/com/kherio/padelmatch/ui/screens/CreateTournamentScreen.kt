@@ -7,6 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kherio.padelmatch.data.PairingEngine
 import com.kherio.padelmatch.data.TournamentFormat
@@ -37,6 +41,8 @@ fun CreateTournamentScreen(
     var format by remember { mutableStateOf(TournamentFormat.AMERICANO) }
     var courts by remember { mutableStateOf(2) }
     var pointsTarget by remember { mutableStateOf(21) }
+    var customPoints by remember { mutableStateOf(false) }
+    var customText by remember { mutableStateOf("") }
     var durationMinutes by remember { mutableStateOf(0) }
 
     Scaffold(topBar = {
@@ -50,6 +56,7 @@ fun CreateTournamentScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
@@ -99,11 +106,37 @@ fun CreateTournamentScreen(
                     POINT_OPTIONS.forEach { points ->
                         PointsChip(
                             label = "$points",
-                            selected = pointsTarget == points,
+                            selected = !customPoints && pointsTarget == points,
                             modifier = Modifier.weight(1f),
-                            onClick = { pointsTarget = points }
+                            onClick = { customPoints = false; pointsTarget = points }
                         )
                     }
+                    PointsChip(
+                        label = "Otro",
+                        selected = customPoints,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            customPoints = true
+                            customText = pointsTarget.toString()
+                        }
+                    )
+                }
+                if (customPoints) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(2)
+                            customText = digits
+                            pointsTarget = digits.toIntOrNull() ?: 0
+                        },
+                        label = { Text("Puntos por partido (de 2 a 99)") },
+                        singleLine = true,
+                        isError = pointsTarget < 2,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -164,9 +197,10 @@ fun CreateTournamentScreen(
                 )
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(4.dp))
 
             Button(
+                enabled = pointsTarget >= 2,
                 onClick = { onNext(name.ifBlank { "Torneo de pádel" }, format, courts, pointsTarget, durationMinutes) },
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
