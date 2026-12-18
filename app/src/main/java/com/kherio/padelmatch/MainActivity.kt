@@ -33,6 +33,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.kherio.padelmatch.data.DEFAULT_TIEBREAKS
 import com.kherio.padelmatch.data.Player
 import com.kherio.padelmatch.data.PlayerRosterRepository
 import com.kherio.padelmatch.data.Tournament
@@ -112,6 +113,7 @@ private fun AppNavHost(
     var pendingCourts by remember { mutableStateOf(2) }
     var pendingPointsTarget by remember { mutableStateOf(21) }
     var pendingDuration by remember { mutableStateOf(0) }
+    var pendingTiebreaks by remember { mutableStateOf(DEFAULT_TIEBREAKS) }
 
     // Las pantallas tienen fondo transparente (se ve la textura): sin transiciones
     // entre pantallas para que no se solapen dos pantallas a la vez.
@@ -151,12 +153,13 @@ private fun AppNavHost(
         composable("create") {
             CreateTournamentScreen(
                 onBack = { navController.popBackStack() },
-                onNext = { name, format, courts, pointsTarget, durationMinutes ->
+                onNext = { name, format, courts, pointsTarget, durationMinutes, tiebreaks ->
                     pendingName = name
                     pendingFormat = format
                     pendingCourts = courts
                     pendingPointsTarget = pointsTarget
                     pendingDuration = durationMinutes
+                    pendingTiebreaks = tiebreaks
                     navController.navigate("players")
                 }
             )
@@ -177,6 +180,7 @@ private fun AppNavHost(
                         courts = pendingCourts,
                         pointsTarget = pendingPointsTarget,
                         durationMinutes = pendingDuration,
+                        tiebreaks = pendingTiebreaks,
                         players = players
                     )
                     scope.launch {

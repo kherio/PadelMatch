@@ -2,4 +2,6 @@
 <paths>
     <!-- APK de actualización descargado por la app (ver UpdateRepository.downloadUpdate) -->
     <cache-path name="updates" path="updates/" />
+    <!-- Imágenes del podio para compartir -->
+    <cache-path name="shared" path="shared/" />
 </paths>

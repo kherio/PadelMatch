@@ -18,13 +18,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NavigateBefore
 import androidx.compose.material.icons.filled.NavigateNext
 import androidx.compose.material.icons.filled.Share
@@ -62,6 +66,8 @@ fun TournamentScreen(
     var tab by remember { mutableStateOf(0) } // 0 = ronda, 1 = todas las rondas, 2 = clasificación
     var selectedRound by remember { mutableStateOf<Int?>(null) } // null = seguir la ronda actual
     var showFinishDialog by remember { mutableStateOf(false) }
+    var showPlayersDialog by remember { mutableStateOf(false) }
+    var playerToRemove by remember { mutableStateOf<Player?>(null) }
 
     LaunchedEffect(tournamentId) {
         val loaded = repository.getById(tournamentId)
@@ -122,8 +128,8 @@ fun TournamentScreen(
     }
 
     fun shareStandings() {
-        val ranking = t.players.sortedByDescending { it.totalPoints }
-            .mapIndexed { i, p -> "${i + 1}. ${p.name} — ${p.totalPoints} pts" }
+        val ranking = Standings.rank(t)
+            .mapIndexed { i, p -> "${i + 1}. ${p.name}${if (p.withdrawn) " (baja)" else ""} — ${p.totalPoints} pts" }
             .joinToString("\n")
         val text = "🎾 ${t.name}\nRonda ${rounds.getOrNull(currentIdx)?.number ?: rounds.size}\n\nClasificación:\n$ranking"
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -131,6 +137,40 @@ fun TournamentScreen(
             putExtra(Intent.EXTRA_TEXT, text)
         }
         context.startActivity(Intent.createChooser(intent, "Compartir clasificación"))
+    }
+
+    if (showPlayersDialog) {
+        ManagePlayersDialog(
+            players = t.activePlayers,
+            onAdd = { name ->
+                selectedRound = null
+                persist(PairingEngine.addPlayer(t, name))
+            },
+            onRemove = { playerToRemove = it },
+            onDismiss = { showPlayersDialog = false }
+        )
+    }
+
+    playerToRemove?.let { leaving ->
+        AlertDialog(
+            onDismissRequest = { playerToRemove = null },
+            title = { Text("¿Dar de baja a ${leaving.name}?") },
+            text = {
+                Text(
+                    "Se queda en la clasificación con los puntos que lleva, pero no jugará más rondas. " +
+                        "Las rondas sin ningún resultado se vuelven a generar sin ${leaving.name}, y sus " +
+                        "partidos sin jugar de rondas ya empezadas se quitan."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    playerToRemove = null
+                    selectedRound = null
+                    persist(PairingEngine.removePlayer(t, leaving.id))
+                }) { Text("Dar de baja") }
+            },
+            dismissButton = { TextButton(onClick = { playerToRemove = null }) { Text("Cancelar") } }
+        )
     }
 
     if (showFinishDialog) {
@@ -156,6 +196,9 @@ fun TournamentScreen(
             TopAppBar(
                 title = { Text(t.name, fontWeight = FontWeight.Bold) },
                 actions = {
+                    IconButton(onClick = { showPlayersDialog = true }) {
+                        Icon(Icons.Default.Groups, contentDescription = "Jugadores")
+                    }
                     IconButton(onClick = { showFinishDialog = true }) {
                         Icon(
                             Icons.Default.EmojiEvents,
@@ -183,7 +226,7 @@ fun TournamentScreen(
 
             if (tab == 0) {
                 val currentRound = rounds.getOrNull(shownIdx)
-                val roundRobinDone = PairingEngine.isComplete(t)
+                val roundRobinDone = remember(t) { PairingEngine.isComplete(t) }
                 if (currentRound == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
@@ -390,7 +433,7 @@ fun TournamentScreen(
                     }
                 }
             } else {
-                val ranking = t.players.sortedByDescending { it.totalPoints }
+                val ranking = Standings.rank(t).map { if (it.withdrawn) it.copy(name = "${it.name} (baja)") else it }
                 LazyColumn(
                     Modifier.fillMaxSize().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -408,6 +451,68 @@ fun TournamentScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ManagePlayersDialog(
+    players: List<Player>,
+    onAdd: (String) -> Unit,
+    onRemove: (Player) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    val canRemove = players.size > 4
+    fun submit() {
+        val name = newName.trim()
+        if (name.isNotEmpty()) {
+            onAdd(name)
+            newName = ""
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Jugadores (${players.size})") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Los cambios valen desde la siguiente ronda. Las rondas sin resultados se vuelven a generar y " +
+                        "el calendario deja de estar fijado: finaliza el torneo cuando quieras.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it.take(30) },
+                        label = { Text("Nuevo jugador") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = { submit() }, enabled = newName.isNotBlank()) { Text("Añadir") }
+                }
+                Spacer(Modifier.height(8.dp))
+                players.forEach { p ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.name, Modifier.weight(1f), maxLines = 1)
+                        IconButton(onClick = { onRemove(p) }, enabled = canRemove) {
+                            Icon(Icons.Default.Close, contentDescription = "Dar de baja a ${p.name}")
+                        }
+                    }
+                }
+                if (!canRemove) {
+                    Text(
+                        "Hacen falta al menos 4 jugadores.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Listo") } }
+    )
 }
 
 @Composable

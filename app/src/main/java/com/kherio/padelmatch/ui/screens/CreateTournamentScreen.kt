@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kherio.padelmatch.data.PairingEngine
+import com.kherio.padelmatch.data.DEFAULT_TIEBREAKS
+import com.kherio.padelmatch.data.Tiebreak
 import com.kherio.padelmatch.data.TournamentFormat
 
 private val POINT_OPTIONS = listOf(14, 21, 24, 31)
@@ -35,7 +37,7 @@ private val DURATION_OPTIONS = listOf(0 to "Libre", 60 to "1 h", 90 to "1 h 30",
 @Composable
 fun CreateTournamentScreen(
     onBack: () -> Unit,
-    onNext: (name: String, format: TournamentFormat, courts: Int, pointsTarget: Int, durationMinutes: Int) -> Unit
+    onNext: (name: String, format: TournamentFormat, courts: Int, pointsTarget: Int, durationMinutes: Int, tiebreaks: List<Tiebreak>) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var format by remember { mutableStateOf(TournamentFormat.AMERICANO) }
@@ -44,6 +46,7 @@ fun CreateTournamentScreen(
     var customPoints by remember { mutableStateOf(false) }
     var customText by remember { mutableStateOf("") }
     var durationMinutes by remember { mutableStateOf(0) }
+    var tiebreaks by remember { mutableStateOf(DEFAULT_TIEBREAKS) }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -197,11 +200,40 @@ fun CreateTournamentScreen(
                 )
             }
 
+            Column {
+                Text("Desempate (a igualdad de puntos)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Tiebreak.values().forEach { criterion ->
+                        val position = tiebreaks.indexOf(criterion)
+                        PointsChip(
+                            label = (if (position >= 0) "${position + 1}º " else "") + when (criterion) {
+                                Tiebreak.GANADOS -> "Ganados"
+                                Tiebreak.DIRECTO -> "Directo"
+                                Tiebreak.DIFERENCIA -> "Dif. pts"
+                            },
+                            selected = position >= 0,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                tiebreaks = if (position >= 0) tiebreaks - criterion else tiebreaks + criterion
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (tiebreaks.isEmpty()) "Sin criterios: los empatados se ordenan por nombre"
+                    else "Orden: " + tiebreaks.joinToString(" → ") { it.label } + ". Pulsa para activar, quitar o cambiar el orden.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Spacer(Modifier.height(4.dp))
 
             Button(
                 enabled = pointsTarget >= 2,
-                onClick = { onNext(name.ifBlank { "Torneo de pádel" }, format, courts, pointsTarget, durationMinutes) },
+                onClick = { onNext(name.ifBlank { "Torneo de pádel" }, format, courts, pointsTarget, durationMinutes, tiebreaks) },
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,

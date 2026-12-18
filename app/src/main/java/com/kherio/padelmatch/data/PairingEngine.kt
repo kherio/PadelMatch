@@ -52,7 +52,8 @@ object PairingEngine {
      * con versiones anteriores de la app, cuyo historial no encaja con el
      * calendario.
      */
-    fun nextRound(tournament: Tournament): TournamentRound {
+    fun nextRound(full: Tournament): TournamentRound {
+        val tournament = activeView(full)
         RoundSchedule.of(tournament)?.nextRound()?.let { return it }
         return nextRoundLegacy(tournament)
     }
@@ -62,7 +63,8 @@ object PairingEngine {
      * si no está fijado de antemano (Mexicano, o torneo empezado con una
      * versión anterior de la app).
      */
-    fun plannedRounds(tournament: Tournament): Int? {
+    fun plannedRounds(full: Tournament): Int? {
+        val tournament = activeView(full)
         val schedule = RoundSchedule.of(tournament)?.totalRounds
         val limit = timeRoundLimit(tournament)
         return when {
@@ -70,6 +72,10 @@ object PairingEngine {
             else -> schedule ?: limit
         }
     }
+
+    /** Vista solo con los jugadores que siguen en el torneo (las bajas no entran en nuevas rondas). */
+    private fun activeView(tournament: Tournament): Tournament =
+        if (tournament.players.any { it.withdrawn }) tournament.copy(players = tournament.activePlayers) else tournament
 
     /** Minutos estimados por ronda (partido + cambio de pista) según los puntos de juego. */
     fun minutesPerRound(pointsTarget: Int): Int = maxOf(5, Math.round(pointsTarget * 0.7f))
@@ -94,7 +100,7 @@ object PairingEngine {
         if (tournament.format != TournamentFormat.AMERICANO) return tournament
         var current = tournament
         while (!allRoundsGenerated(current)) {
-            val next = RoundSchedule.of(current)?.nextRound() ?: break
+            val next = RoundSchedule.of(activeView(current))?.nextRound() ?: break
             current = current.copy(rounds = current.rounds + next)
         }
         return current
@@ -120,6 +126,50 @@ object PairingEngine {
             players = tournament.players.map { it.copy(totalPoints = points[it.id] ?: 0, gamesPlayed = games[it.id] ?: 0) },
             pastPairHistory = pairs
         )
+    }
+
+    /**
+     * Añade un jugador a mitad de torneo. Las rondas sin ningún resultado se descartan y se
+     * vuelven a generar con el nuevo jugador; las que ya tienen resultados se conservan.
+     */
+    fun addPlayer(tournament: Tournament, name: String): Tournament =
+        refreshAfterRosterChange(tournament.copy(players = tournament.players + Player(name = name.trim())))
+
+    /**
+     * Da de baja a un jugador. Conserva sus resultados y su puesto en la clasificación, pero ya
+     * no juega más. Sus partidos sin resultado se quitan (los otros tres descansan), y las
+     * rondas sin ningún resultado se vuelven a generar sin él.
+     */
+    fun removePlayer(tournament: Tournament, playerId: String): Tournament {
+        val rounds = tournament.rounds.map { round ->
+            val (dropped, kept) = round.matches.partition { m ->
+                !m.isFinished && playerId in listOf(m.team1.player1Id, m.team1.player2Id, m.team2.player1Id, m.team2.player2Id)
+            }
+            if (dropped.isEmpty()) round
+            else {
+                val others = dropped.flatMap { listOf(it.team1.player1Id, it.team1.player2Id, it.team2.player1Id, it.team2.player2Id) }
+                    .filter { it != playerId }
+                round.copy(
+                    matches = kept.mapIndexed { i, m -> m.copy(court = i + 1) },
+                    sittingOutPlayerIds = (round.sittingOutPlayerIds + others).distinct()
+                )
+            }
+        }
+        val players = tournament.players.map { if (it.id == playerId) it.copy(withdrawn = true) else it }
+        return refreshAfterRosterChange(tournament.copy(players = players, rounds = rounds))
+    }
+
+    private fun refreshAfterRosterChange(tournament: Tournament): Tournament {
+        // Se conservan las rondas con algún resultado (renumeradas); el resto se regenera.
+        val kept = tournament.rounds.filter { r -> r.matches.any { it.isFinished } }
+            .mapIndexed { i, r -> r.copy(number = i + 1) }
+        var t = recomputeTotals(tournament.copy(rounds = kept))
+        val lastDone = kept.lastOrNull()?.matches?.all { it.isFinished } ?: true
+        if (lastDone && t.activePlayers.size >= 4) {
+            t = t.copy(rounds = t.rounds + nextRound(t))
+            t = generateAllRounds(t)
+        }
+        return t
     }
 
     /** Torneo completo: se han generado todas las rondas y todos los partidos tienen marcador. */
@@ -359,20 +409,39 @@ object PairingEngine {
      * con el calendario) se mantiene la regla antigua: ya se han formado las
      * N*(N-1)/2 parejas posibles entre los jugadores.
      */
-    fun isRoundRobinComplete(tournament: Tournament, round: TournamentRound): Boolean {
+    fun isRoundRobinComplete(full: Tournament, round: TournamentRound): Boolean {
+        val tournament = activeView(full)
         val n = tournament.players.size
         if (n < 4) return false
         timeRoundLimit(tournament)?.let { if (round.number >= it) return true }
         if (tournament.format == TournamentFormat.MEXICANO) return false
         RoundSchedule.of(tournament, round)?.let { return it.used.size >= it.totalRounds }
         val totalPossiblePairs = n * (n - 1) / 2
-        val projectedHistory = playedPairs(tournament) + round.matches.flatMap {
+        val activeIds = tournament.players.map { it.id }.toSet()
+        val projectedHistory = (playedPairs(tournament) + round.matches.flatMap {
             listOf(
                 pairKey(it.team1.player1Id, it.team1.player2Id),
                 pairKey(it.team2.player1Id, it.team2.player2Id)
             )
+        }).filter { key -> key.split("|").all { it in activeIds } }.toSet()
+        if (projectedHistory.size >= totalPossiblePairs) return true
+        // Calendario flexible (torneo con altas/bajas o empezado con una versión anterior): se da
+        // por completo cuando ya no se puede formar otra ronda sin repetir ninguna pareja.
+        val played = if (tournament.rounds.any { it.number == round.number }) tournament
+        else tournament.copy(rounds = tournament.rounds + round)
+        return !hasFreshRound(played)
+    }
+
+    /** ¿Se puede jugar otra ronda sin que ninguna pareja se repita? (motor de búsqueda) */
+    private fun hasFreshRound(tournament: Tournament): Boolean {
+        if (tournament.players.size < 4) return false
+        val next = nextRoundLegacy(tournament)
+        if (next.matches.isEmpty()) return false
+        val history = playedPairs(tournament)
+        return next.matches.none { m ->
+            pairKey(m.team1.player1Id, m.team1.player2Id) in history ||
+                pairKey(m.team2.player1Id, m.team2.player2Id) in history
         }
-        return projectedHistory.size >= totalPossiblePairs
     }
 
     /** Aplica un resultado de partido: suma puntos y partidos jugados a los 4 jugadores. */

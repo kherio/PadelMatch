@@ -12,8 +12,18 @@ data class Player(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val totalPoints: Int = 0,
-    val gamesPlayed: Int = 0
+    val gamesPlayed: Int = 0,
+    val withdrawn: Boolean = false // baja: ya no juega más rondas, pero conserva sus resultados
 )
+
+/** Criterios para desempatar a igualdad de puntos, en el orden en que se eligen. */
+enum class Tiebreak(val label: String, val description: String) {
+    GANADOS("Partidos ganados", "Más victorias"),
+    DIRECTO("Enfrentamiento directo", "Quien gana más puntos en los partidos entre los empatados"),
+    DIFERENCIA("Diferencia de puntos", "Puntos a favor menos en contra")
+}
+
+val DEFAULT_TIEBREAKS = listOf(Tiebreak.GANADOS, Tiebreak.DIRECTO, Tiebreak.DIFERENCIA)
 
 // A team is just two player ids paired for one match
 data class TeamPairing(
@@ -45,12 +55,16 @@ data class Tournament(
     val courts: Int,
     val pointsTarget: Int = 21,
     val durationMinutes: Int = 0, // 0 = sin límite de tiempo
+    val tiebreaks: List<Tiebreak>? = null, // null (torneos antiguos) = orden por defecto
     var players: List<Player>,
     var rounds: List<TournamentRound> = emptyList(),
     var pastPairHistory: Set<String> = emptySet(), // "id1|id2" pairs already used together
     var isFinished: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    val effectiveTiebreaks: List<Tiebreak> get() = tiebreaks ?: DEFAULT_TIEBREAKS
+    val activePlayers: List<Player> get() = players.filter { !it.withdrawn }
+}
 
 fun pairKey(a: String, b: String): String {
     val (x, y) = if (a < b) a to b else b to a

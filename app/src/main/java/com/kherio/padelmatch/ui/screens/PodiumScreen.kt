@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kherio.padelmatch.R
 import com.kherio.padelmatch.data.Player
+import com.kherio.padelmatch.data.Standings
 import com.kherio.padelmatch.data.Tournament
 import com.kherio.padelmatch.data.TournamentRepository
 import com.kherio.padelmatch.ui.theme.AlmostBlack
@@ -65,7 +67,7 @@ fun PodiumScreen(
     }
 
     val t = tournament ?: return
-    val ranking = t.players.sortedByDescending { it.totalPoints }
+    val ranking = Standings.rank(t).map { if (it.withdrawn) it.copy(name = "${it.name} (baja)") else it }
 
     fun shareResult() {
         val lines = ranking.mapIndexed { i, p ->
@@ -78,6 +80,22 @@ fun PodiumScreen(
             putExtra(Intent.EXTRA_TEXT, text)
         }
         context.startActivity(Intent.createChooser(intent, "Compartir resultado final"))
+    }
+
+    fun shareImage() {
+        try {
+            val file = PodiumImage.create(context, t.name, ranking)
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, "🏆 ${t.name} — Artaza Torresolo Pádel Club")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Compartir imagen del podio"))
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(context, "No se pudo crear la imagen", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     Box(Modifier.fillMaxSize().background(AlmostBlack)) {
@@ -151,6 +169,17 @@ fun PodiumScreen(
 
             Spacer(Modifier.weight(1f))
 
+            OutlinedButton(
+                onClick = { shareImage() },
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                Icon(Icons.Default.Photo, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Compartir como imagen", fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
                     onClick = onBackToHome,
